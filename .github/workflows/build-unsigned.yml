@@ -77,9 +77,6 @@ jobs:
           rm "$THEOS/sdks/iPhoneOS16.5.sdk.tar"
           cd "$BASEDIR"
 
-      - name: Install libarchive and OpenSSK
-        run: brew install libarchive openssl@3
-
       - name: Build and install trustcache
         run: |
           set -x
