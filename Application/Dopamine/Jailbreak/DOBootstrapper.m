@@ -71,17 +71,26 @@ typedef NS_ENUM(NSInteger, SileoBinaryState) {
 
 static SileoBinaryState sileo_binary_state(const char *path)
 {
-    // Sileo 2.5.1 arm64 uses these two instructions to test for iOS 13 and
-    // select the persona root spawn. Classify by the instructions instead of
-    // the whole-file hash: re-signing the app (ldid, Xcode or a sideloader)
-    // changes the CodeDirectory and therefore the hash of an otherwise
-    // identical binary.
-    static const off_t offsets[2] = {0x9ea4, 0x170110};
-    static const unsigned char stock[2][4] = {
+    // This fork applies two patches to Sileo 2.5.1 arm64:
+    //  - the two iOS 13 persona checks select the giveMeRoot fallback instead;
+    //  - the four KVC lookups of the private _badge key (removed in iOS 27
+    //    UIKit) read bounds instead.
+    // Classify by the instructions instead of the whole-file hash: re-signing
+    // the app (ldid, Xcode or a sideloader) changes the CodeDirectory and
+    // therefore the hash of an otherwise identical binary.
+    static const off_t personaOffsets[2] = {0x9ea4, 0x170110};
+    static const unsigned char personaStock[2][4] = {
         {0x66, 0x7b, 0x0b, 0x94},
         {0xcb, 0xe2, 0x05, 0x94},
     };
-    static const unsigned char fallback[4] = {0x00, 0x00, 0x80, 0x52};
+    static const unsigned char personaFallback[4] = {0x00, 0x00, 0x80, 0x52};
+    static const off_t badgeOffsets[4] = {0x33994, 0x37690, 0x37ff4, 0x385a4};
+    static const unsigned char badgeStock[12] = {
+        0xe0, 0x4b, 0x8c, 0xd2, 0x20, 0x8c, 0xac, 0xf2, 0xe0, 0xac, 0xcc, 0xf2,
+    };
+    static const unsigned char badgePatched[12] = {
+        0x40, 0xec, 0x8d, 0xd2, 0xa0, 0xce, 0xad, 0xf2, 0x80, 0x6c, 0xce, 0xf2,
+    };
 
     int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) return SileoBinaryUnknown;
@@ -91,25 +100,38 @@ static SileoBinaryState sileo_binary_state(const char *path)
         return SileoBinaryUnknown;
     }
     uint32_t magic = 0;
-    if (st.st_size < offsets[1] + 4 || pread(fd, &magic, sizeof magic, 0) != sizeof magic ||
-        magic != 0xcffaedfe) {
+    if (st.st_size < badgeOffsets[3] + (off_t)sizeof badgeStock ||
+        pread(fd, &magic, sizeof magic, 0) != sizeof magic || magic != 0xcffaedfe) {
         close(fd);
         return SileoBinaryUnknown;
     }
-    BOOL isStock = YES;
-    BOOL isPatched = YES;
+    BOOL personaIsStock = YES;
+    BOOL personaIsFallback = YES;
     for (size_t i = 0; i < 2; i++) {
         unsigned char insn[4];
-        if (pread(fd, insn, sizeof insn, offsets[i]) != sizeof insn) {
+        if (pread(fd, insn, sizeof insn, personaOffsets[i]) != sizeof insn) {
             close(fd);
             return SileoBinaryUnknown;
         }
-        if (memcmp(insn, stock[i], sizeof insn) != 0) isStock = NO;
-        if (memcmp(insn, fallback, sizeof insn) != 0) isPatched = NO;
+        if (memcmp(insn, personaStock[i], sizeof insn) != 0) personaIsStock = NO;
+        if (memcmp(insn, personaFallback, sizeof insn) != 0) personaIsFallback = NO;
+    }
+    BOOL badgeIsStock = YES;
+    BOOL badgeIsPatched = YES;
+    for (size_t i = 0; i < 4; i++) {
+        unsigned char insn[sizeof badgeStock];
+        if (pread(fd, insn, sizeof insn, badgeOffsets[i]) != sizeof insn) {
+            close(fd);
+            return SileoBinaryUnknown;
+        }
+        if (memcmp(insn, badgeStock, sizeof insn) != 0) badgeIsStock = NO;
+        if (memcmp(insn, badgePatched, sizeof insn) != 0) badgeIsPatched = NO;
     }
     close(fd);
-    if (isStock) return SileoBinaryStock;
-    if (isPatched) return SileoBinaryPatched;
+    if (personaIsFallback && badgeIsPatched) return SileoBinaryPatched;
+    // Both the stock package and an older build with only the persona patch
+    // still contain the crashing _badge lookups and must be replaced.
+    if (badgeIsStock && (personaIsStock || personaIsFallback)) return SileoBinaryStock;
     return SileoBinaryUnknown;
 }
 
@@ -688,8 +710,11 @@ NSString *const bootstrapErrorDomain = @"BootstrapErrorDomain";
     if (![fileManager fileExistsAtPath:sileoPath]) return nil;
 
     // Sileo 2.5.1 uses a root persona on iOS 13+, but this build's persona
-    // spawn fails with EPERM on iOS 27. These two instruction changes select
-    // Sileo's existing giveMeRoot path for APT and other root commands.
+    // spawn fails with EPERM on iOS 27, so the two checks select Sileo's
+    // existing giveMeRoot path. It also reads the removed _UITabButton._badge
+    // key through KVC, which raises on iOS 27; the replacement reads bounds
+    // instead. A binary with only the older persona patch is classified as
+    // stock and replaced here as well.
     NSString *fixedPath = [[NSBundle mainBundle].bundlePath stringByAppendingPathComponent:@"sileo-persona-fixed.bin"];
     NSError *error = nil;
     SileoBinaryState state = sileo_binary_state(sileoPath.fileSystemRepresentation);
