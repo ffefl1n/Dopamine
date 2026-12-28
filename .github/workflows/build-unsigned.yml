@@ -165,10 +165,11 @@ jobs:
           import hashlib, pathlib, plistlib, sys
 
           fixed = pathlib.Path(sys.argv[1]).read_bytes()
-          assert fixed[:4] == b'\xfe\xed\xfa\xcf', 'unexpected Sileo replacement format'
+          assert fixed[:4] == b'\xcf\xfa\xed\xfe', 'unexpected Sileo replacement format'
           assert fixed[0x9ea4:0x9ea8] == b'\x00\x00\x80\x52', 'first Sileo patch missing'
           assert fixed[0x170110:0x170114] == b'\x00\x00\x80\x52', 'second Sileo patch missing'
           info = plistlib.loads(pathlib.Path(sys.argv[3]).read_bytes())
+          assert info.get('CFBundleIdentifier') == 'com.opa334.Dopamine', info.get('CFBundleIdentifier')
           print('CFBundleIdentifier:', info.get('CFBundleIdentifier'))
           print('sileo-persona-fixed.bin:', len(fixed), hashlib.sha256(fixed).hexdigest())
           print('sileo.deb:', hashlib.sha256(pathlib.Path(sys.argv[2]).read_bytes()).hexdigest())
