@@ -1,3 +1,4 @@
+# retry-counter: 1
 name: Build unsigned Dopamine IPA
 
 on:
