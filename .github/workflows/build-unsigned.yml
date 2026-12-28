@@ -40,6 +40,18 @@ jobs:
           - attempt: 4
             runner: macos-15-intel
             xcode: '26.3'
+          - attempt: 5
+            runner: macos-26
+            xcode: '26.6'
+          - attempt: 6
+            runner: macos-26
+            xcode: '26.6'
+          - attempt: 7
+            runner: macos-15
+            xcode: '26.3'
+          - attempt: 8
+            runner: macos-15
+            xcode: '26.3'
     steps:
       - name: Checkout
         uses: actions/checkout@v4
