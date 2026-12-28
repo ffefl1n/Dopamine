@@ -21,6 +21,9 @@ jobs:
   build:
     runs-on: macos-26-intel
     timeout-minutes: 90
+    env:
+      BUILD_STANDALONE: '0'
+      NIGHTLY: '0'
     strategy:
       fail-fast: false
       matrix:
